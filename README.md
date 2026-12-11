@@ -46,4 +46,5 @@ source venv/bin/activate
 ```bash
 pip install --upgrade pip
 pip install poke-env gymnasium "stable-baselines3[extra]" sb3-contrib
+pip install matplotlib seaborn pandas
 ```
