@@ -93,15 +93,16 @@ def plot_metric(
     df = df.copy()
     df["Fase"] = df["run"].apply(classify_phase)
     df["smoothed"] = smooth_ema(df["value"].to_numpy(), weight=ema_weight)
+    df["block_id"] = (df["Fase"] != df["Fase"].shift(1)).cumsum()
 
     palette = {
         "Fase 1A: vs Random": "#95a5a6",
         "Fase 1B: vs Greedy": "#e67e22",
         "Fase 2: Self-Play Secuencial (8 Gens)": "#9b59b6",
-        "Fase 3: Pulido vs Greedy": "#3498db",
-        "FS-C: Ancla vs Greedy": "#e74c3c",
-        "FS-C: Pool Self-Play": "#2ecc71",
-        "FS-C: Pulido Final vs Greedy": "#1abc9c",
+        "Fase 3: Pulido vs Greedy (v1)": "#3498db",
+        "SP-C: Ancla vs Greedy": "#e74c3c",
+        "SP-C: Pool Self-Play": "#2ecc71",
+        "SP-C: Pulido Final vs Greedy": "#1abc9c",
     }
 
     fig, ax = plt.subplots(figsize=(11, 5.5))
@@ -115,14 +116,17 @@ def plot_metric(
         label="Valor por rollout (crudo)",
     )
 
-    for phase, group in df.groupby("Fase", sort=False):
-        color = palette.get(str(phase), "#34495e")
+    seen_labels = set()
+    for (_, phase), group in df.groupby(["block_id", "Fase"], sort=False):
+        phase_str = str(phase)
+        label = phase_str if phase_str not in seen_labels else None
+        seen_labels.add(phase_str)
         ax.plot(
             group["step"],
             group["smoothed"],
-            color=color,
+            color=palette.get(phase_str, "#34495e"),
             linewidth=2.4,
-            label=str(phase),
+            label=label,
         )
 
     # Líneas verticales solo en cambios reales de fase
@@ -169,7 +173,7 @@ def main():
         plot_metric(
             df_rew_fsp,
             ylabel="Recompensa Media por Episodio",
-            title="Convergencia de versión 2: Usando Self-Play ciclico con Greedy. (4.2M pasos)",
+            title="Convergencia de versión 2: Usando Self-Play cíclico con Greedy (4.2M pasos)",
             output_path="results/4b_convergence_reward_v2.png",
         )
 
@@ -177,7 +181,7 @@ def main():
     plot_metric(
         df_len_fsp,
         ylabel="Turnos Promedio por Episodio",
-        title="Evolución de Duración de Combates (Self-Play ciclico con Greedy)",
+        title="Evolución de Duración de Combates (Self-Play cíclico con Greedy)",
         output_path="results/5_convergence_ep_len.png",
     )
 

@@ -116,7 +116,7 @@ def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) ->
         cbar_kws={"label": "Win Rate (%)"},
         linewidths=1,
     )
-    plt.title("Round-Robin: Win Rate (%)", pad=14, fontweight="bold")
+    plt.title("Win Rate (%)", pad=14, fontweight="bold")
     plt.xlabel("Oponente")
     plt.ylabel("Agente Evaluado")
     plt.tight_layout()
