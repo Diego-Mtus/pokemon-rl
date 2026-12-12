@@ -7,7 +7,7 @@ import pandas as pd
 import seaborn as sns
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
-# Suavizado para las curvas
+
 def smooth_ema(values: np.ndarray, weight: float = 0.85) -> np.ndarray:
     if len(values) == 0:
         return values
@@ -17,7 +17,7 @@ def smooth_ema(values: np.ndarray, weight: float = 0.85) -> np.ndarray:
         smoothed[i] = smoothed[i - 1] * weight + (1.0 - weight) * values[i]
     return smoothed
 
-# Funciones para leer y graficar métricas desde TensorBoard
+
 def load_all_tensorboard_scalars(log_dir: str, tag: str) -> pd.DataFrame:
     event_files = sorted(glob.glob(os.path.join(log_dir, "**", "events.out.tfevents.*"), recursive=True))
     if not event_files:
@@ -42,11 +42,9 @@ def load_all_tensorboard_scalars(log_dir: str, tag: str) -> pd.DataFrame:
     if not records:
         raise ValueError(f"La métrica '{tag}' no se encontró en los logs de '{log_dir}'.")
 
-    df = pd.DataFrame(records).sort_values("step").drop_duplicates(subset=["step"], keep="last")
-    return df.reset_index(drop=True)
+    return pd.DataFrame(records)
 
 
-# Agrupa los runs de TensorBoard en las 4 fases del entrenamiento.
 def classify_phase(run_name: str) -> str:
     name = run_name.lower()
     if "random" in name:
@@ -54,10 +52,31 @@ def classify_phase(run_name: str) -> str:
     if "2_vs_greedy" in name:
         return "Fase 1B: vs Greedy"
     if "selfplay" in name:
-        return "Fase 2: Self-Play (8 Gens)"
-    if "polish" in name:
-        return "Fase 3: Pulido vs Greedy"
+        return "Fase 2: Self-Play Secuencial (8 Gens)"
+    if "3_polish" in name:
+        return "Fase 3: Pulido vs Greedy (v1)"
+    if "anchorgreedy" in name:
+        return "SP-C: Ancla vs Greedy"
+    if "pool_" in name:
+        return "FS-C: Pool Self-Play"
+    if "fsp_final_polish" in name:
+        return "FS-C: Pulido Final vs Greedy"
     return run_name
+
+
+def filter_experiment_branch(df: pd.DataFrame, branch: str) -> pd.DataFrame:
+    name_lower = df["run"].str.lower()
+    is_base = name_lower.str.contains("random|2_vs_greedy")
+    is_fsp = name_lower.str.contains("fsp_")
+
+    if branch == "v1":
+        sub = df[~is_fsp].copy()
+    elif branch == "fsp":
+        sub = df[is_base | is_fsp].copy()
+    else:
+        raise ValueError(f"Rama desconocida: {branch}")
+
+    return sub.sort_values("step").drop_duplicates(subset=["step"], keep="last").reset_index(drop=True)
 
 
 def plot_metric(
@@ -67,20 +86,26 @@ def plot_metric(
     output_path: str,
     ema_weight: float = 0.85,
 ) -> None:
+    if df.empty:
+        return
+
     sns.set_theme(style="whitegrid", font_scale=1.1)
+    df = df.copy()
     df["Fase"] = df["run"].apply(classify_phase)
     df["smoothed"] = smooth_ema(df["value"].to_numpy(), weight=ema_weight)
 
     palette = {
         "Fase 1A: vs Random": "#95a5a6",
         "Fase 1B: vs Greedy": "#e67e22",
-        "Fase 2: Self-Play (8 Gens)": "#2ecc71",
+        "Fase 2: Self-Play Secuencial (8 Gens)": "#9b59b6",
         "Fase 3: Pulido vs Greedy": "#3498db",
+        "FS-C: Ancla vs Greedy": "#e74c3c",
+        "FS-C: Pool Self-Play": "#2ecc71",
+        "FS-C: Pulido Final vs Greedy": "#1abc9c",
     }
 
     fig, ax = plt.subplots(figsize=(11, 5.5))
 
-    # Curva cruda semitransparente de fondo
     ax.plot(
         df["step"],
         df["value"],
@@ -90,7 +115,6 @@ def plot_metric(
         label="Valor por rollout (crudo)",
     )
 
-    # Curva suavizada coloreada por fase
     for phase, group in df.groupby("Fase", sort=False):
         color = palette.get(str(phase), "#34495e")
         ax.plot(
@@ -101,12 +125,11 @@ def plot_metric(
             label=str(phase),
         )
 
-    # Líneas verticales en las transiciones de fase
-    phase_starts = df.groupby("Fase", sort=False)["step"].min().tolist()
-    for start_step in phase_starts[1:]:
-        ax.axvline(x=start_step, color="#7f8c8d", linestyle="--", linewidth=1.1, alpha=0.7)
+    # Líneas verticales solo en cambios reales de fase
+    phase_changes = df[df["Fase"] != df["Fase"].shift(1)]["step"].tolist()
+    for start_step in phase_changes[1:]:
+        ax.axvline(x=start_step, color="#7f8c8d", linestyle="--", linewidth=0.9, alpha=0.55)
 
-    # Formato limpio del eje X en millones (ej. 1.5M, 4.0M, 9.0M)
     ax.xaxis.set_major_formatter(
         ticker.FuncFormatter(lambda x, _: f"{x / 1e6:.1f}M" if x >= 1e6 else f"{int(x / 1e3)}k")
     )
@@ -114,7 +137,7 @@ def plot_metric(
     ax.set_xlabel("Pasos de Entrenamiento (Timesteps)")
     ax.set_ylabel(ylabel)
     ax.set_title(title, pad=14, fontweight="bold")
-    ax.legend(loc="lower right", frameon=True)
+    ax.legend(loc="lower right", frameon=True, fontsize=9.5)
 
     plt.tight_layout()
     plt.savefig(output_path, dpi=300)
@@ -126,28 +149,39 @@ def main():
     log_dir = "logs_tensorboard"
 
     print("Leyendo métricas desde TensorBoard...")
-    df_rew = load_all_tensorboard_scalars(log_dir, "rollout/ep_rew_mean")
-    df_rew.to_csv("results/convergence_reward.csv", index=False)
+    raw_rew = load_all_tensorboard_scalars(log_dir, "rollout/ep_rew_mean")
+    raw_len = load_all_tensorboard_scalars(log_dir, "rollout/ep_len_mean")
+
+    # Rama original (Self-Play secuencial 9M)
+    df_rew_v1 = filter_experiment_branch(raw_rew, "v1")
+    df_rew_v1.to_csv("results/convergence_reward_v1.csv", index=False)
     plot_metric(
-        df_rew,
+        df_rew_v1,
         ylabel="Recompensa Media por Episodio",
-        title="Curva de Convergencia (Recompensa Promedio por Episodio)",
-        output_path="results/4_convergence_reward.png",
-        ema_weight=0.85,
+        title="Convergencia de versión 1: Usando Self-Play Secuencial (9M pasos)",
+        output_path="results/4a_convergence_reward_v1.png",
     )
 
-    df_len = load_all_tensorboard_scalars(log_dir, "rollout/ep_len_mean")
+    # Rama nueva (Self-Play con ancla Greedy en ciclos)
+    df_rew_fsp = filter_experiment_branch(raw_rew, "fsp")
+    if df_rew_fsp["run"].str.lower().str.contains("fsp_").any():
+        df_rew_fsp.to_csv("results/convergence_reward_fsp.csv", index=False)
+        plot_metric(
+            df_rew_fsp,
+            ylabel="Recompensa Media por Episodio",
+            title="Convergencia de versión 2: Usando Self-Play ciclico con Greedy. (4.2M pasos)",
+            output_path="results/4b_convergence_reward_v2.png",
+        )
+
+    df_len_fsp = filter_experiment_branch(raw_len, "fsp")
     plot_metric(
-        df_len,
+        df_len_fsp,
         ylabel="Turnos Promedio por Episodio",
-        title="Evolución de la Duración de Combates Durante el Entrenamiento",
+        title="Evolución de Duración de Combates (Self-Play ciclico con Greedy)",
         output_path="results/5_convergence_ep_len.png",
-        ema_weight=0.85,
     )
 
-    print("Gráficos exportados exitosamente:")
-    print("  - results/4_convergence_reward.png")
-    print("  - results/5_convergence_ep_len.png")
+    print("Gráficos exportados exitosamente en 'results/'.")
 
 
 if __name__ == "__main__":

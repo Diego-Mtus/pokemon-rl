@@ -30,7 +30,14 @@ def build_agent(agent_name: str, battle_format: str) -> Player:
             battle_format=battle_format,
             log_level=40,
         )
+    if agent_name == "PPO_Champion_v2":
+        return FrozenRLPlayer(
+            model_path="models/ppo_final_champion_v2",
+            battle_format=battle_format,
+            log_level=40,
+        )
     raise ValueError(f"Agente desconocido: {agent_name}")
+
 
 # Ejecuta n batallas entre dos agentes y extrae Win Rate y turnos promedio.
 async def run_matchup(
@@ -39,7 +46,6 @@ async def run_matchup(
     n_battles: int,
     battle_format: str,
 ) -> dict:
-
     player_a = build_agent(name_a, battle_format)
     player_b = build_agent(name_b, battle_format)
 
@@ -60,9 +66,16 @@ async def run_matchup(
     avg_turns = float(np.mean(turns_list)) if turns_list else 0.0
     std_turns = float(np.std(turns_list)) if turns_list else 0.0
 
+    # Liberamos memoria de las batallas terminadas antes del siguiente cruce
+    for p in (player_a, player_b):
+        for attr in ("_battles", "battles"):
+            b_dict = getattr(p, attr, None)
+            if isinstance(b_dict, dict):
+                b_dict.clear()
+
     print(
         f"  {name_a:<16} vs {name_b:<16} | "
-        f"{wins_a:>3}-{wins_b:<3} (Empates: {ties}) | "
+        f"{wins_a:>4}-{wins_b:<4} (Empates: {ties}) | "
         f"WR {name_a}: {winrate_a:5.1f}% | "
         f"Turnos: {avg_turns:4.1f} +- {std_turns:4.1f} | {elapsed:5.1f}s"
     )
@@ -80,18 +93,19 @@ async def run_matchup(
         "std_turns": std_turns,
     }
 
+
 # Genera gráficos comparativos de Win Rate y duración promedio de batallas entre agentes.
 def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) -> None:
-    sns.set_theme(style="whitegrid", font_scale=1.1)
+    sns.set_theme(style="whitegrid", font_scale=1.05)
 
-    # Matriz Win Rate (Heatmap)
+    # 1. Matriz Win Rate (Heatmap)
     matrix = pd.DataFrame(np.nan, index=agent_names, columns=agent_names)
     for _, row in df.iterrows():
         a, b = row["agent_a"], row["agent_b"]
         matrix.loc[a, b] = row["winrate_a"]
         matrix.loc[b, a] = row["winrate_b"]
 
-    plt.figure(figsize=(8, 6))
+    plt.figure(figsize=(9, 7))
     sns.heatmap(
         matrix.astype(float),
         annot=True,
@@ -109,7 +123,7 @@ def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) ->
     plt.savefig(os.path.join(output_dir, "1_winrate_heatmap.png"), dpi=300)
     plt.close()
 
-    # Win Rate Global Promedio por Agente
+    # 2. Win Rate Global Promedio por Agente
     overall_stats = []
     for agent in agent_names:
         sub_a = df[df["agent_a"] == agent]
@@ -121,13 +135,20 @@ def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) ->
 
     df_overall = pd.DataFrame(overall_stats)
 
-    plt.figure(figsize=(8, 5))
-    colors = ["#95a5a6", "#e67e22", "#3498db", "#2ecc71"]
-    ax = sns.barplot(data=df_overall, x="Agente", y="WinRateGlobal", palette=colors, hue="Agente", legend=False)
-    plt.ylim(0, 105)
+    plt.figure(figsize=(9, 5))
+    colors = ["#95a5a6", "#e67e22", "#3498db", "#9b59b6", "#2ecc71"]
+    ax = sns.barplot(
+        data=df_overall,
+        x="Agente",
+        y="WinRateGlobal",
+        palette=colors[: len(agent_names)],
+        hue="Agente",
+        legend=False,
+    )
+    plt.ylim(0, 108)
     plt.ylabel("Win Rate Global (%)")
     plt.xlabel("")
-    plt.title("Desempeño Global en Torneo", pad=12, fontweight="bold")
+    plt.title("Desempeño Global en Torneo (2,000 partidas/cruce)", pad=12, fontweight="bold")
 
     for container in ax.containers:
         if isinstance(container, BarContainer):
@@ -137,17 +158,19 @@ def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) ->
     plt.savefig(os.path.join(output_dir, "2_overall_winrate.png"), dpi=300)
     plt.close()
 
-    #  Duración Promedio por Cruce (Turnos)
+    # 3. Duración Promedio por Cruce (Turnos)
     df["Matchup"] = df["agent_a"] + "\nvs\n" + df["agent_b"]
-    plt.figure(figsize=(10, 5))
+    plt.figure(figsize=(14, 5.5))
     ax2 = sns.barplot(data=df, x="Matchup", y="avg_turns", color="#5dade2")
+    plt.ylim(0, df["avg_turns"].max() * 1.18)
     plt.ylabel("Turnos Promedio por Combate")
     plt.xlabel("")
+    plt.xticks(fontsize=9)
     plt.title("Duración Promedio de Batalla por Enfrentamiento", pad=12, fontweight="bold")
 
-    for container in ax.containers:
+    for container in ax2.containers:
         if isinstance(container, BarContainer):
-            ax.bar_label(container, fmt="%.1f%%", padding=4, fontweight="bold")
+            ax2.bar_label(container, fmt="%.1f", padding=4, fontweight="bold")
 
     plt.tight_layout()
     plt.savefig(os.path.join(output_dir, "3_avg_turns_comparison.png"), dpi=300)
@@ -157,9 +180,9 @@ def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) ->
 async def main():
     os.makedirs("results", exist_ok=True)
     battle_format = "gen9randombattle"
-    battles_per_matchup = 2000  # 6 cruces x 2000 = 12,000 partidas totales
+    battles_per_matchup = 2000  # 10 cruces x 2000 = 20,000 partidas totales
 
-    agents = ["Random", "Greedy", "PPO_PreSelfPlay", "PPO_Champion"]
+    agents = ["Random", "Greedy", "PPO_PreSelfPlay", "PPO_Champion", "PPO_Champion_v2"]
     matchups = list(itertools.combinations(agents, 2))
     total_games = len(matchups) * battles_per_matchup
 
