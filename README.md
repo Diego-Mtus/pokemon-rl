@@ -48,3 +48,67 @@ pip install --upgrade pip
 pip install poke-env gymnasium "stable-baselines3[extra]" sb3-contrib
 pip install matplotlib seaborn pandas
 ```
+
+### 3. Entrenar el agente (Terminal 2)
+
+Con el servidor de Pokémon Showdown activo en la Terminal 1 y el entorno virtual activado en la Terminal 2, ejecuta una prueba rápida del entorno:
+
+```bash
+python test_train_smoke.py
+```
+
+Para iniciar el entrenamiento completo basado en PPO y self-play:
+
+```bash
+python train.py
+```
+
+El entrenamiento se ejecuta durante aproximadamente 9,000,000 pasos y guarda el modelo campeón y sus versiones intermedias en la carpeta `models/`. Los checkpoints periódicos se guardan en `models/checkpoints/`.
+
+También puedes entrenar una segunda versión con self-play focalizado (FSP), cargando como base `models/ppo_phase1_greedy`:
+
+```bash
+python train_champion.py
+```
+
+Esta ejecución guarda el nuevo campeón en `models/ppo_final_champion_v2.zip`.
+
+
+#### Consultar el progreso en TensorBoard
+
+En otra terminal activada con el entorno virtual, puedes visualizar las recompensas y las duraciones de los episodios:
+
+```bash
+tensorboard --logdir logs_tensorboard
+```
+
+Abre `http://localhost:6006` en el navegador.
+
+### 4. Ejecutar el torneo
+
+El torneo compara el modelo aleatorio, el agente greedy y los campeones PPO disponibles. El servidor de Pokémon Showdown debe seguir activo en la Terminal 1.
+
+Con el entorno virtual activado en la Terminal 2, ejecuta:
+
+```bash
+python torneo_evaluacion.py
+```
+
+El torneo realiza 2,000 partidas por cada enfrentamiento (20,000 partidas en total) y utiliza los siguientes modelos:
+
+* `models/ppo_phase1_greedy.zip`
+* `models/ppo_final_champion.zip`
+* `models/ppo_final_champion_v2.zip`
+
+Las métricas y los gráficos se generan en la carpeta `results/`:
+
+* `results/tournament_metrics.csv`
+* `results/1_winrate_heatmap.png`
+* `results/2_overall_winrate.png`
+* `results/3_avg_turns_comparison.png`
+
+Para generar también los gráficos de convergencia a partir de los logs guardados:
+
+```bash
+python grafico_tensorboard.py
+```
