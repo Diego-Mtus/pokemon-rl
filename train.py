@@ -6,7 +6,9 @@ from stable_baselines3.common.callbacks import BaseCallback, CallbackList, Check
 from agents.greedy_player import MaxDamagePlayer
 from agents.rl_player import FrozenRLPlayer
 from env.pokemon_env import make_gym_env
+import torch
 
+torch.set_num_threads(2) # Para que se usen solo 2 hilos de CPU y no perder eficiencia por cambios de contexto
 
 # Reducción lineal de la tasa de aprendizaje desde initial_value hasta final_value a lo largo del entrenamiento.
 def linear_schedule(initial_value: float, final_value: float = 2.5e-5) -> Callable[[float], float]:

@@ -157,7 +157,7 @@ def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) ->
 async def main():
     os.makedirs("results", exist_ok=True)
     battle_format = "gen9randombattle"
-    battles_per_matchup = 250  # 6 cruces x 250 = 1,500 partidas totales
+    battles_per_matchup = 2000  # 6 cruces x 2000 = 12,000 partidas totales
 
     agents = ["Random", "Greedy", "PPO_PreSelfPlay", "PPO_Champion"]
     matchups = list(itertools.combinations(agents, 2))
