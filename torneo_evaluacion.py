@@ -36,6 +36,12 @@ def build_agent(agent_name: str, battle_format: str) -> Player:
             battle_format=battle_format,
             log_level=40,
         )
+    if agent_name == "PPO_Champion_v3":
+        return FrozenRLPlayer(
+            model_path="models/ppo_final_champion_v3",
+            battle_format=battle_format,
+            log_level=40,
+        )
     raise ValueError(f"Agente desconocido: {agent_name}")
 
 
@@ -105,7 +111,7 @@ def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) ->
         matrix.loc[a, b] = row["winrate_a"]
         matrix.loc[b, a] = row["winrate_b"]
 
-    plt.figure(figsize=(9, 7))
+    plt.figure(figsize=(10, 7.5))
     sns.heatmap(
         matrix.astype(float),
         annot=True,
@@ -135,8 +141,8 @@ def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) ->
 
     df_overall = pd.DataFrame(overall_stats)
 
-    plt.figure(figsize=(9, 5))
-    colors = ["#95a5a6", "#e67e22", "#3498db", "#9b59b6", "#2ecc71"]
+    plt.figure(figsize=(10.5, 5))
+    colors = ["#95a5a6", "#e67e22", "#3498db", "#9b59b6", "#2ecc71", "#1abc9c"]
     ax = sns.barplot(
         data=df_overall,
         x="Agente",
@@ -160,12 +166,12 @@ def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) ->
 
     # 3. Duración Promedio por Cruce (Turnos)
     df["Matchup"] = df["agent_a"] + "\nvs\n" + df["agent_b"]
-    plt.figure(figsize=(14, 5.5))
+    plt.figure(figsize=(18, 5.5))
     ax2 = sns.barplot(data=df, x="Matchup", y="avg_turns", color="#5dade2")
     plt.ylim(0, df["avg_turns"].max() * 1.18)
     plt.ylabel("Turnos Promedio por Combate")
     plt.xlabel("")
-    plt.xticks(fontsize=9)
+    plt.xticks(fontsize=8.5)
     plt.title("Duración Promedio de Batalla por Enfrentamiento", pad=12, fontweight="bold")
 
     for container in ax2.containers:
@@ -180,9 +186,16 @@ def generate_plots(df: pd.DataFrame, agent_names: list[str], output_dir: str) ->
 async def main():
     os.makedirs("results", exist_ok=True)
     battle_format = "gen9randombattle"
-    battles_per_matchup = 2000  # 10 cruces x 2000 = 20,000 partidas totales
+    battles_per_matchup = 2000  # 15 cruces x 2000 = 30,000 partidas totales
 
-    agents = ["Random", "Greedy", "PPO_PreSelfPlay", "PPO_Champion", "PPO_Champion_v2"]
+    agents = [
+        "Random",
+        "Greedy",
+        "PPO_PreSelfPlay",
+        "PPO_Champion",
+        "PPO_Champion_v2",
+        "PPO_Champion_v3",
+    ]
     matchups = list(itertools.combinations(agents, 2))
     total_games = len(matchups) * battles_per_matchup
 
