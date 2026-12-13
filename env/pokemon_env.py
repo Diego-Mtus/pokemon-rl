@@ -66,7 +66,12 @@ def embed_battle(battle: AbstractBattle | None, obs_version: str = "v3") -> np.n
             moves_category[i] = 0.66
         else:
             moves_category[i] = 1.0
-        moves_priority[i] = np.clip(move.priority / 5.0, -1.0, 1.0)
+
+        try:
+            prio = move.priority
+        except KeyError:
+            prio = move.entry.get("priority", 0) if getattr(move, "entry", None) else 0
+        moves_priority[i] = np.clip(prio / 5.0, -1.0, 1.0)
 
     # Tipo específico de estado alterado: [BRN/PSN/TOX, PAR, SLP/FRZ] (6 features)
     def encode_status(mon) -> list[float]:

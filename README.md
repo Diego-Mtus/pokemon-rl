@@ -1,5 +1,7 @@
 # Proyecto de aprendizaje por refuerzo: Pokémon Showdown
 
+### Esta rama es una actualización del proyecto considerando un campo de observación más grande (de 28 a 56). Estos cambios están definidos en `env/entorno.md`
+
 ## Requisitos previos
 * **Python:** 3.10 o superior
 * **Node.js:** v18 o superior (necesario para ejecutar el servidor local de Pokémon Showdown)

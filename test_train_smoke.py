@@ -8,11 +8,12 @@ from agents.greedy_player import MaxDamagePlayer
 from agents.rl_player import FrozenRLPlayer
 from env.pokemon_env import make_gym_env
 
-# Implementaciones de train.py para un test de humo rápido para comprobar que el pipeline funciona bn.
-def linear_schedule(initial_value: float, final_value: float = 2.5e-5) -> Callable[[float], float]:
+
+def linear_schedule(initial_value: float, final_value: float = 2e-5) -> Callable[[float], float]:
     def func(progress_remaining: float) -> float:
         return final_value + progress_remaining * (initial_value - final_value)
     return func
+
 
 class CleanBattlesCallback(BaseCallback):
 
@@ -66,26 +67,32 @@ def main():
     os.makedirs("logs_smoke", exist_ok=True)
 
     battle_format = "gen9randombattle"
-    steps_per_phase = 2048  # 1 rollout completo por fase (~15-20s cada una)
+    obs_version = "v3"
+    steps_per_phase = 2048  # 1 rollout completo por sub-fase (10-15s cada una)
 
     try:
         # --------------------------------------------------------------------
-        # FASE 1A: Fundamentos contra RandomPlayer
+        # FASE 1A: Fundamentos V3 (56 features) contra RandomPlayer
         # --------------------------------------------------------------------
-        print("\n[1/4] Probando Fase 1A: PPO vs RandomPlayer...")
+        print("\n[1/4] Probando Fase 1A V3 (56 features): PPO vs RandomPlayer...")
         random_opp = RandomPlayer(battle_format=battle_format, log_level=40)
-        env_random = make_gym_env(opponent=random_opp, battle_format=battle_format)
+        env_random = make_gym_env(
+            opponent=random_opp,
+            battle_format=battle_format,
+            obs_version=obs_version,
+        )
+        assert env_random.observation_space.shape == (56,), f"Shape inesperado: {env_random.observation_space.shape}"
 
         model = PPO(
             policy="MlpPolicy",
             env=env_random,
-            learning_rate=linear_schedule(2.5e-4, 2.5e-5),
+            learning_rate=linear_schedule(2.5e-4, 1.5e-4),
             n_steps=1024,
             batch_size=128,
             n_epochs=5,
             gamma=0.99,
-            ent_coef=0.015,
-            policy_kwargs=dict(net_arch=[256, 256]),
+            ent_coef=0.01,
+            policy_kwargs={"net_arch": [256, 256]},
             verbose=0,
             tensorboard_log="./logs_smoke/",
             device="cpu",
@@ -93,81 +100,119 @@ def main():
 
         model.learn(
             total_timesteps=steps_per_phase,
-            tb_log_name="SMOKE_1_vs_Random",
-            callback=make_smoke_callbacks(random_opp, "smoke_p1_random"),
+            tb_log_name="SMOKE_V3_1A_vs_Random",
+            callback=make_smoke_callbacks(random_opp, "smoke_v3_random"),
         )
-        model.save("models_smoke/ppo_phase1_random")
         env_random.close()
 
         # --------------------------------------------------------------------
-        # FASE 1B: Aprender contra agente Greedy
+        # FASE 1B: Currículo contra Greedy
         # --------------------------------------------------------------------
-        print("[2/4] Probando Fase 1B: PPO vs MaxDamagePlayer...")
+        print("[2/4] Probando Fase 1B V3: PPO vs MaxDamagePlayer...")
         greedy_opp = MaxDamagePlayer(battle_format=battle_format, log_level=40)
-        env_greedy = make_gym_env(opponent=greedy_opp, battle_format=battle_format)
+        env_greedy = make_gym_env(
+            opponent=greedy_opp,
+            battle_format=battle_format,
+            obs_version=obs_version,
+        )
 
         model.ent_coef = 0.008
         model.set_env(env_greedy)
         model.learn(
             total_timesteps=steps_per_phase,
             reset_num_timesteps=False,
-            tb_log_name="SMOKE_2_vs_Greedy",
-            callback=make_smoke_callbacks(greedy_opp, "smoke_p1_greedy"),
+            tb_log_name="SMOKE_V3_1B_vs_Greedy",
+            callback=make_smoke_callbacks(greedy_opp, "smoke_v3_greedy"),
         )
-        model.save("models_smoke/ppo_phase1_greedy")
+        base_v3_path = "models_smoke/ppo_v3_pre_selfplay"
+        model.save(base_v3_path)
         env_greedy.close()
 
         # --------------------------------------------------------------------
-        # FASE 2: Self-Play Iterativo (2 Generaciones para validar bucle)
+        # FASE 2: Fictitious Self-Play (2 Ciclos con Ancla Greedy + Pool RL)
         # --------------------------------------------------------------------
-        n_generations = 2
-        prev_model_path = "models_smoke/ppo_phase1_greedy"
-        model.ent_coef = 0.004
+        n_cycles = 2
+        pool_paths = [base_v3_path]
+        model.ent_coef = 0.005
 
-        for gen in range(1, n_generations + 1):
-            print(f"[3/4] Probando Fase 2 (Self-Play Gen {gen}/{n_generations}) vs {prev_model_path}...")
-            frozen_opp = FrozenRLPlayer(
-                model_path=prev_model_path,
+        for cycle in range(1, n_cycles + 1):
+            print(f"[3/4] Probando Ciclo FSP {cycle}/{n_cycles} (Ancla Greedy + Pool de {len(pool_paths)} modelos)...")
+
+            # Tramo Ancla contra Greedy
+            env_anchor = make_gym_env(
+                opponent=greedy_opp,
                 battle_format=battle_format,
-                log_level=40,
+                obs_version=obs_version,
             )
-            env_selfplay = make_gym_env(opponent=frozen_opp, battle_format=battle_format)
-
-            model.set_env(env_selfplay)
+            model.set_env(env_anchor)
             model.learn(
                 total_timesteps=steps_per_phase,
                 reset_num_timesteps=False,
-                tb_log_name=f"SMOKE_SelfPlay_Gen{gen}",
-                callback=make_smoke_callbacks(frozen_opp, f"smoke_sp_gen{gen}"),
+                tb_log_name=f"SMOKE_V3_FSP_Cycle{cycle}_AnchorGreedy",
+                callback=make_smoke_callbacks(greedy_opp, f"smoke_v3_c{cycle}_anchor"),
             )
+            env_anchor.close()
 
-            current_model_path = f"models_smoke/ppo_selfplay_gen{gen}"
-            model.save(current_model_path)
-            env_selfplay.close()
+            # Tramo Pool acumulado (valida autodetección de 56 features en FrozenRLPlayer)
+            steps_per_opp = steps_per_phase // len(pool_paths)
+            for idx, opp_path in enumerate(pool_paths):
+                frozen_opp = FrozenRLPlayer(
+                    model_path=opp_path,
+                    battle_format=battle_format,
+                    log_level=40,
+                )
+                assert frozen_opp.obs_version == "v3", f"Obs version incorrecta: {frozen_opp.obs_version}"
+                env_rl = make_gym_env(
+                    opponent=frozen_opp,
+                    battle_format=battle_format,
+                    obs_version=obs_version,
+                )
+                model.set_env(env_rl)
+                model.learn(
+                    total_timesteps=steps_per_opp,
+                    reset_num_timesteps=False,
+                    tb_log_name=f"SMOKE_V3_FSP_Cycle{cycle}_Pool_{idx}",
+                    callback=make_smoke_callbacks(frozen_opp, f"smoke_v3_c{cycle}_pool{idx}"),
+                )
+                env_rl.close()
 
-            prev_model_path = current_model_path
+            cycle_path = f"models_smoke/ppo_v3_fsp_cycle{cycle}"
+            model.save(cycle_path)
+            pool_paths.append(cycle_path)
 
         # --------------------------------------------------------------------
-        # FASE 3: Pulido final contra Greedy
+        # FASE 3: Pulido final contra Greedy + prueba retrocompatibilidad v2 (28 features)
         # --------------------------------------------------------------------
-        print("[4/4] Probando Fase 3: Pulido final vs Greedy...")
-        greedy_opp_final = MaxDamagePlayer(battle_format=battle_format, log_level=40)
-        env_greedy_final = make_gym_env(opponent=greedy_opp_final, battle_format=battle_format)
-
-        model.set_env(env_greedy_final)
+        print("[4/4] Probando Fase 3: Pulido final V3 + verificación de retrocompatibilidad v2...")
+        model.ent_coef = 0.002
+        env_final = make_gym_env(
+            opponent=greedy_opp,
+            battle_format=battle_format,
+            obs_version=obs_version,
+        )
+        model.set_env(env_final)
         model.learn(
             total_timesteps=steps_per_phase,
             reset_num_timesteps=False,
-            tb_log_name="SMOKE_3_Polish_Greedy",
-            callback=make_smoke_callbacks(greedy_opp_final, "smoke_p3_polish"),
+            tb_log_name="SMOKE_V3_Final_Polish",
+            callback=make_smoke_callbacks(greedy_opp, "smoke_v3_polish"),
         )
-        env_greedy_final.close()
+        env_final.close()
+        model.save("models_smoke/ppo_final_champion_v3")
 
-        model.save("models_smoke/ppo_final_champion")
+        # Verifica que FrozenRLPlayer sigue cargando v2 (28 features) si existe
+        if os.path.exists("models/ppo_final_champion_v2.zip"):
+            v2_agent = FrozenRLPlayer(
+                model_path="models/ppo_final_champion_v2",
+                battle_format=battle_format,
+                log_level=40,
+            )
+            assert v2_agent.obs_version == "v1", f"Se esperaba 'v1' para v2, obtuvo: {v2_agent.obs_version}"
+            print("  [Compatibilidad OK] FrozenRLPlayer detectó 28 features en v2 y 56 features en v3.")
+
         print("\nTodo el pipeline es 100% estable.")
 
     finally:
-        # Limpia carpetas temporales incluso si ocurre algún error
         shutil.rmtree("models_smoke", ignore_errors=True)
         shutil.rmtree("logs_smoke", ignore_errors=True)
 
