@@ -208,7 +208,7 @@ def main():
                 log_level=40,
             )
             assert v2_agent.obs_version == "v1", f"Se esperaba 'v1' para v2, obtuvo: {v2_agent.obs_version}"
-            print("  [Compatibilidad OK] FrozenRLPlayer detectó 28 features en v2 y 56 features en v3.")
+            print("FrozenRLPlayer detectó 28 features en v2 y 56 features en v3.")
 
         print("\nTodo el pipeline es 100% estable.")
 
